@@ -32,3 +32,13 @@ while True:
 cam.release()
 out.release()
 cv2.destroyAllWindows()
+
+def filtre_infrarouge():
+    # Convertit l'image en niveaux de gris.
+    gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+    # Applique un filtre de seuil pour simuler un effet infrarouge.
+    _, infrared_frame = cv2.threshold(gray_frame, 127, 255, cv2.THRESH_BINARY)
+
+    # Affiche le flux vidéo avec le filtre infrarouge.
+    cv2.imshow('Filtre Infrarouge', infrared_frame)
