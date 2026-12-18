@@ -4,6 +4,8 @@ Touches :
   i : filtre infrarouge      
   c : casque d'astronaute    
   g : galaxies sur les yeux
+  o : astéroïdes en arrière-plan (lève la main pour en ajouter)
+  d : afficher/masquer le debug (silhouette, boîtes, contacts)
   f : afficher/masquer les rectangles de visages
   r : démarrer/arrêter l'enregistrement (output.mp4)
   q ou a : quitter
@@ -11,8 +13,10 @@ Touches :
 
 import time
 import cv2
+import fond
 import incrustations
 from filtres import filtre_infrarouge
+from fond import asteroides
 from incrustations import casque_astronaute, galaxies_yeux
 
 FORMAT = 'mp4v'  # Codec de la vidéo de sortie.
@@ -21,9 +25,11 @@ FPS = 30.0  # FPS de la vidéo enregistrée.
 
 # Modules disponibles : touche -> [nom, fonction, activé].
 # Pour ajouter un filtre / une incrustation : écrire f(frame, faces) -> frame et ajouter une ligne ici.
-# L'ordre compte (appliqués de haut en bas) : le filtre d'abord, puis le casque, puis les galaxies par-dessus le casque.
+# L'ordre compte (appliqués de haut en bas) : le filtre d'abord, puis les astéroïdes
+# (derrière l'utilisateur), puis le casque, puis les galaxies par-dessus le casque.
 MODULES = { 
     ord('i'): ['Infrarouge', filtre_infrarouge, False],
+    ord('o'): ['Asteroides', asteroides, False],
     ord('c'): ['Casque', casque_astronaute, False],
     ord('g'): ['Galaxies yeux', galaxies_yeux, False],
 }
@@ -94,14 +100,17 @@ class Lisseur:
                 for i, p in self.pistes.items()]
 
 
-def dessiner_hud(image, visages, afficher_rect, enregistre, fps):
+def dessiner_hud(image, visages, afficher_rect, enregistre, fps, afficher_debug=True):
     """Rectangles de visages + état des modules, dessinés par-dessus."""
     if afficher_rect:
         for (x, y, w, h, _) in visages:
             cv2.rectangle(image, (x, y), (x + w, y + h), (0, 255, 0), 2)
-    lignes = [f'{fps:.0f} FPS | visages : {len(visages)}']
+    lignes = [f'{fps:.0f} FPS | visages : {len(visages)} | asteroides : {fond.nb_asteroides()}']
     for touche, (nom, _, actif) in MODULES.items():
         lignes.append(f"[{chr(touche)}] {nom} : {'ON' if actif else 'off'}")
+    lignes.append(f"main : {fond.etat_main()} ({'MediaPipe' if fond.mains_mediapipe_active() else 'couleur de peau'})")
+    lignes.append('silhouette : ' + ('MediaPipe' if fond.segmentation_active() else 'estimee (sans MediaPipe)'))
+    lignes.append(f"[d] debug : {'ON' if afficher_debug else 'off'}")
     lignes.append('[f] rectangles  [r] REC  [q] quitter')
     for i, texte in enumerate(lignes):
         cv2.putText(image, texte, (10, 22 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX,
@@ -121,6 +130,8 @@ def main():
     lisseur = Lisseur()
     out = None
     afficher_rect = True
+    afficher_debug = True
+    fond.initialiser()  # charge MediaPipe (télécharge le modèle au 1er lancement)
     fps, t_prec = 0.0, time.time()
 
     while True:
@@ -133,6 +144,8 @@ def main():
         visages = lisseur.maj(detecter_visages(detecteur, frame))
         # Les yeux aussi sont détectés sur l'image brute (avant tout module).
         incrustations.preparer(frame, visages)
+        # Silhouette de l'utilisateur + détection de la main levée (astéroïdes).
+        fond.preparer(frame, visages)
 
         # 2. Application des modules activés, dans l'ordre du dictionnaire.
         for nom, fonction, actif in MODULES.values():
@@ -146,7 +159,9 @@ def main():
         maintenant = time.time()
         fps = 0.9 * fps + 0.1 / max(maintenant - t_prec, 1e-6)
         t_prec = maintenant
-        dessiner_hud(affichage, visages, afficher_rect, out is not None, fps)
+        dessiner_hud(affichage, visages, afficher_rect, out is not None, fps, afficher_debug)
+        if afficher_debug:
+            fond.dessiner_debug(affichage)
         cv2.imshow('Camera', affichage)
 
         touche = cv2.waitKey(1) & 0xFF
@@ -154,6 +169,8 @@ def main():
             break
         elif touche == ord('f'):
             afficher_rect = not afficher_rect
+        elif touche == ord('d'):
+            afficher_debug = not afficher_debug
         elif touche == ord('r'):
             if out is None:
                 out = cv2.VideoWriter(OUTPUT_FILE, cv2.VideoWriter_fourcc(*FORMAT),
