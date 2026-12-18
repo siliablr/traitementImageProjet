@@ -56,7 +56,7 @@ def dessiner_hud(image, visages, afficher_rect, enregistre, fps):
     lignes.append('[f] rectangles  [r] REC  [q] quitter')
     for i, texte in enumerate(lignes):
         cv2.putText(image, texte, (10, 22 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                    0.55, (0, 0, 0), 1, cv2.LINE_AA)
     if enregistre:
         cv2.circle(image, (image.shape[1] - 20, 20), 8, (0, 0, 255), -1)
 
