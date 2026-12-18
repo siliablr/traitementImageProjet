@@ -2,6 +2,8 @@
 
 Touches :
   i : filtre infrarouge      
+  c : casque d'astronaute    
+  g : galaxies sur les yeux
   f : afficher/masquer les rectangles de visages
   r : démarrer/arrêter l'enregistrement (output.mp4)
   q ou a : quitter
@@ -9,16 +11,21 @@ Touches :
 
 import time
 import cv2
+import incrustations
 from filtres import filtre_infrarouge
+from incrustations import casque_astronaute, galaxies_yeux
 
 FORMAT = 'mp4v'  # Codec de la vidéo de sortie.
 OUTPUT_FILE = 'output.mp4'  # Nom du fichier de sortie.
 FPS = 30.0  # FPS de la vidéo enregistrée.
 
 # Modules disponibles : touche -> [nom, fonction, activé].
-# Pour ajouter un filtre / une incrustation : écrire f(frame, faces) -> frame dans filtres.py et ajouter une ligne ici.
-MODULES = {
+# Pour ajouter un filtre / une incrustation : écrire f(frame, faces) -> frame et ajouter une ligne ici.
+# L'ordre compte (appliqués de haut en bas) : le filtre d'abord, puis le casque, puis les galaxies par-dessus le casque.
+MODULES = { 
     ord('i'): ['Infrarouge', filtre_infrarouge, False],
+    ord('c'): ['Casque', casque_astronaute, False],
+    ord('g'): ['Galaxies yeux', galaxies_yeux, False],
 }
 
 
@@ -45,10 +52,52 @@ def detecter_visages(detecteur, frame, echelle=0.5):
             for (x, y, w, h) in visages]
 
 
+class Lisseur:
+    """Suit les visages d'une image à l'autre : stabilise et donne un id.
+
+    - lisse la position/taille (la détection de Haar tremble) ;
+    - garde un visage `PATIENCE` images après sa disparition (évite le
+      clignotement quand la détection rate une image).
+    Retourne des tuples (x, y, w, h, id).
+    """
+    PATIENCE = 8
+    ALPHA = 0.4
+
+    def __init__(self):
+        self.pistes = {}  # id -> [x, y, w, h, images_manquées]
+        self.prochain_id = 0
+
+    def maj(self, detectes):
+        libres = set(self.pistes)
+        for (x, y, w, h) in detectes:
+            cx, cy = x + w / 2, y + h / 2
+            meilleur, dist = None, 0.75 * w  # distance max d'association
+            for i in libres:
+                px, py, pw, ph, _ = self.pistes[i]
+                d = ((px + pw / 2 - cx) ** 2 + (py + ph / 2 - cy) ** 2) ** 0.5
+                if d < dist:
+                    meilleur, dist = i, d
+            if meilleur is None:
+                self.pistes[self.prochain_id] = [x, y, w, h, 0]
+                self.prochain_id += 1
+            else:
+                libres.discard(meilleur)
+                p = self.pistes[meilleur]
+                for k, v in enumerate((x, y, w, h)):
+                    p[k] += self.ALPHA * (v - p[k])
+                p[4] = 0
+        for i in libres:
+            self.pistes[i][4] += 1
+            if self.pistes[i][4] > self.PATIENCE:
+                del self.pistes[i]
+        return [(int(p[0]), int(p[1]), int(p[2]), int(p[3]), i)
+                for i, p in self.pistes.items()]
+
+
 def dessiner_hud(image, visages, afficher_rect, enregistre, fps):
     """Rectangles de visages + état des modules, dessinés par-dessus."""
     if afficher_rect:
-        for (x, y, w, h) in visages:
+        for (x, y, w, h, _) in visages:
             cv2.rectangle(image, (x, y), (x + w, y + h), (0, 255, 0), 2)
     lignes = [f'{fps:.0f} FPS | visages : {len(visages)}']
     for touche, (nom, _, actif) in MODULES.items():
@@ -69,6 +118,7 @@ def main():
     hauteur = int(cam.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
     detecteur = charger_detecteur()
+    lisseur = Lisseur()
     out = None
     afficher_rect = True
     fps, t_prec = 0.0, time.time()
@@ -80,7 +130,9 @@ def main():
         frame = cv2.flip(frame, 1)  # effet miroir
 
         # 1. Détection des visages sur l'image brute.
-        visages = detecter_visages(detecteur, frame)
+        visages = lisseur.maj(detecter_visages(detecteur, frame))
+        # Les yeux aussi sont détectés sur l'image brute (avant tout module).
+        incrustations.preparer(frame, visages)
 
         # 2. Application des modules activés, dans l'ordre du dictionnaire.
         for nom, fonction, actif in MODULES.values():
